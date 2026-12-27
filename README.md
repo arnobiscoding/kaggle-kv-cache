@@ -37,6 +37,6 @@ python run_kaggle.py \
 
 Optional flags:
 - `--max-reqs 5000` (default `5000`)
-- `--ram-gib 2.0` (default `2.0`)
+- `--ram-gib 2.0` (default `2.0` for apples-to-apples comparison with laptop runs; Experiment B automatically sweeps `0.5, 1.0, 2.0, 4.0, 8.0, 12.0, 16.0 GiB`)
 - `--skip-live` (skip live `llama-server` replay and run calibration + trace sweeps only)
 - `--llama-bin-dir /path/to/llama.cpp/build/bin` (auto-detected if omitted)

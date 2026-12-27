@@ -337,10 +337,10 @@ def run_simulations(profiles: dict[str, Any], manifest: dict[str, Any], max_reqs
                           "write_reduction_vs_b2_%": wr_red, **res})
         print(f"  [Exp A] {tname} done", flush=True)
 
-    # Exp B: RAM budget & f16 vs q8_0 on qwen_traceA
+    # Exp B: RAM budget (laptop-tight 0.5-2.0 GiB up to Kaggle T4/host-RAM 8.0-16.0 GiB) & f16 vs q8_0
     reqs_qa, blk_qa = loaded["qwen_traceA"]
     for dt in ("q8_0", "f16"):
-        for r_gib in (0.5, 1.0, 2.0, 4.0):
+        for r_gib in (0.5, 1.0, 2.0, 4.0, 8.0, 12.0, 16.0):
             hw_b = make_hw(dt, r_gib)
             b2_wr = None
             for mode in ("ram_lru", "naive_ssd", "pgdsf_saria", "oracle"):
@@ -350,6 +350,7 @@ def run_simulations(profiles: dict[str, Any], manifest: dict[str, Any], max_reqs
                 wr_red = round(100.0 * (b2_wr - res["ssd_written_GiB"]) / b2_wr, 2) if (b2_wr and b2_wr > 0) else 0.0
                 exp_b.append({"experiment": "B", "trace": "qwen_traceA", "kv_dtype": dt, "ram_gib": r_gib,
                               "write_reduction_vs_b2_%": wr_red, **res})
+    print("  [Exp B] RAM budget sweep (0.5–16.0 GiB, q8_0 vs f16) done", flush=True)
 
     # Exp C: SARIA-Ghost sensitivity on mooncake_toolagent
     reqs_ta, blk_ta = loaded["mooncake_toolagent"]
@@ -804,6 +805,39 @@ def generate_plots_and_html(work_dir: str, profiles: dict[str, Any], sim: dict[s
     fig.savefig(f3, dpi=160)
     plt.close(fig)
 
+    # 3b. RAM Budget Sweep (0.5 - 16.0 GiB, q8_0 vs f16 on qwen_traceA)
+    budgets = sorted({r["ram_gib"] for r in sim["exp_b"]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.5), dpi=160)
+    for dt, col, ls in (("q8_0", "#0d9488", "-"), ("f16", "#64748b", "--")):
+        sub_b4 = [r for r in sim["exp_b"] if r["kv_dtype"] == dt and r["mode"] == "pgdsf_saria"]
+        sub_b4.sort(key=lambda r: r["ram_gib"])
+        ax1.plot([r["ram_gib"] for r in sub_b4], [r["ram_hit_%"] for r in sub_b4], marker="o", color=col, ls=ls, lw=2, label=f"B4 RAM Hit ({dt})")
+        ax2.plot([r["ram_gib"] for r in sub_b4], [r["ssd_written_GiB"] for r in sub_b4], marker="s", color=col, ls=ls, lw=2, label=f"B4 Disk Writes ({dt})")
+    ax1.set_title("RAM Hit % vs. Budget (0.5–16 GiB, TraceA)", fontweight="bold")
+    ax1.set_xlabel("RAM KV Budget (GiB)")
+    ax1.set_ylabel("RAM Hit Ratio (%)")
+    ax1.set_xticks(budgets)
+    ax1.legend(fontsize=8)
+    _style(ax1)
+    ax2.set_title("SSD Writes vs. RAM Budget (TraceA)", fontweight="bold")
+    ax2.set_xlabel("RAM KV Budget (GiB)")
+    ax2.set_ylabel("Logical Disk Writes (GiB)")
+    ax2.set_xticks(budgets)
+    ax2.legend(fontsize=8)
+    _style(ax2)
+    fig.tight_layout()
+    f3b = os.path.join(fig_dir, "03b_ram_budget_sweep.png")
+    fig.savefig(f3b, dpi=160)
+    plt.close(fig)
+
+    exp_b_rows = "".join(
+        f"<tr{' class=\"hi\"' if (r['kv_dtype']=='q8_0' and r['mode']=='pgdsf_saria') else ''}>"
+        f"<td class='num'>{r['ram_gib']:.1f} GiB</td><td>{r['kv_dtype']}</td><td>{MODE_LABELS[r['mode']]}</td>"
+        f"<td class='num'>{r['p50_ttft_ms']:.1f} ms</td><td class='num'>{r['ram_hit_%']:.1f}%</td>"
+        f"<td class='num'>{r['ssd_hit_%']:.1f}%</td><td class='num'>{r['ssd_written_GiB']:.2f} GiB</td></tr>"
+        for r in sim["exp_b"] if r["mode"] in ("ram_lru", "pgdsf_saria")
+    )
+
     def b64(path: str) -> str:
         return "data:image/png;base64," + base64.b64encode(open(path, "rb").read()).decode("ascii")
 
@@ -893,6 +927,10 @@ Cold Disk Read: <strong>{cold['bw_mbs']:.0f} MB/s</strong></p></div>
 <table><thead><tr><th>Trace</th><th>Policy</th><th class='num'>P50</th><th class='num'>P95</th><th class='num'>Total Hit</th><th class='num'>Disk Written</th><th class='num'>Write &Delta;</th></tr></thead>
 <tbody>{exp_a_rows}</tbody></table></section>
 <section class='card'><h2>SSD Write Reduction (B2 vs. B4)</h2><img src='{b64(f3)}' style='width:100%;border-radius:8px;'/></section>
+<section class='card'><h2>RAM Budget Sweep (2.0 GiB Apples-to-Apples &rarr; 16.0 GiB Kaggle Scale)</h2>
+<img src='{b64(f3b)}' style='width:100%;border-radius:8px;'/>
+<table><thead><tr><th class='num'>RAM Budget</th><th>KV Dtype</th><th>Policy</th><th class='num'>P50</th><th class='num'>RAM Hit</th><th class='num'>SSD Hit</th><th class='num'>Disk Written</th></tr></thead>
+<tbody>{exp_b_rows}</tbody></table></section>
 {f4_html}
 </div></body></html>"""
     out_html = os.path.join(res_dir, "report.html")
